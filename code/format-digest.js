@@ -1,10 +1,38 @@
 const weekOf = $('Code - Extract Headlines').first().json.weekOf;
 const articles = $('Code - Extract Headlines').first().json.articles || [];
-const takeaways = $input.first().json.text
-  || $input.first().json.message?.content
-  || $input.first().json.output
-  || $input.first().json.content
-  || JSON.stringify($input.first().json);
+
+// Extract the model's text. If none of the known shapes are present, FAIL —
+// never fall back to dumping the raw response object into a digest that gets
+// emailed and posted to Slack (that would leak internal state / error details).
+const raw = $input.first().json;
+const takeaways = (
+  raw.text
+  || raw.message?.content
+  || raw.output
+  || raw.content
+  || ''
+).trim();
+
+if (!takeaways) {
+  throw new Error(
+    'Summarizer returned no usable text; aborting digest to avoid shipping raw model output.'
+  );
+}
+
+// Output link allowlist: the model is instructed not to emit URLs, but as a
+// hard guarantee we strip any http(s) URL from its output that is not a link
+// we actually parsed from the feeds. This closes the prompt-injection ->
+// phishing path even if the model is manipulated into emitting a link.
+const allowedLinks = new Set(articles.map((a) => a.link));
+function sanitizeLinks(text) {
+  return text.replace(/https?:\/\/[^\s<>()]+/gi, (match) => {
+    const trailing = (match.match(/[.,;:!?)\]]+$/) || [''])[0];
+    const url = match.slice(0, match.length - trailing.length);
+    return (allowedLinks.has(url) ? url : '[link removed]') + trailing;
+  });
+}
+
+const safeTakeaways = sanitizeLinks(takeaways);
 
 const sourceList = articles
   .slice(0, 10)
@@ -16,7 +44,7 @@ const digestMarkdown = [
   `**Week of ${weekOf}**`,
   ``,
   `## Key takeaways`,
-  takeaways.trim(),
+  safeTakeaways,
   ``,
   `## Sources scanned`,
   sourceList,
