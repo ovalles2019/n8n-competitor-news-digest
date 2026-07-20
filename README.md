@@ -60,7 +60,6 @@ Schedule Trigger (Mon 9:00 AM CT)
 | `workflow.json` | Importable n8n workflow (no secrets) |
 | `code/` | Code-node scripts |
 | `prompts/` | OpenAI system + user prompts |
-| `EMAIL_REPLY.md` | Assignment reply email draft |
 | `docs/` | Screenshots of a successful run |
 
 ## AI tools used
