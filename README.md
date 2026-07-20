@@ -40,6 +40,8 @@ Schedule Trigger (Mon 9:00 AM CT)
 
 ## Sample digest
 
+![Sample Slack digest](docs/sample-digest-slack.png)
+
 ![Sample Gmail digest](docs/sample-digest-email.png)
 
 ## Import into n8n
