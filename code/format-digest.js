@@ -1,28 +1,28 @@
-const weekOf = $('Code - Extract Headlines').first().json.weekOf;
-const articles = $('Code - Extract Headlines').first().json.articles || [];
+const extract = $('Code - Extract Headlines').first().json;
+const weekOf = extract.weekOf;
+const articles = extract.articles || [];
+const emptyWeek = Boolean(extract.emptyWeek);
+const sourcesOk = extract.sourcesOk || [];
+const sourcesFailed = extract.sourcesFailed || [];
+const duplicatesRemoved = extract.duplicatesRemoved || 0;
+const windowDays = extract.windowDays || 7;
 
-// Extract the model's text. If none of the known shapes are present, FAIL —
-// never fall back to dumping the raw response object into a digest that gets
-// emailed and posted to Slack (that would leak internal state / error details).
 const raw = $input.first().json;
 const takeaways = (
-  raw.text
-  || raw.message?.content
-  || raw.output
-  || raw.content
-  || ''
+  raw.text ||
+  raw.message?.content ||
+  raw.output ||
+  raw.content ||
+  ''
 ).trim();
 
-if (!takeaways) {
+// Empty week: no model call required upstream; tolerate missing takeaways.
+if (!emptyWeek && !takeaways) {
   throw new Error(
     'Summarizer returned no usable text; aborting digest to avoid shipping raw model output.'
   );
 }
 
-// Output link allowlist: the model is instructed not to emit URLs, but as a
-// hard guarantee we strip any http(s) URL from its output that is not a link
-// we actually parsed from the feeds. This closes the prompt-injection ->
-// phishing path even if the model is manipulated into emitting a link.
 const allowedLinks = new Set(articles.map((a) => a.link));
 function sanitizeLinks(text) {
   return text.replace(/https?:\/\/[^\s<>()]+/gi, (match) => {
@@ -32,12 +32,26 @@ function sanitizeLinks(text) {
   });
 }
 
-const safeTakeaways = sanitizeLinks(takeaways);
+const safeTakeaways = emptyWeek
+  ? `Quiet week: no AI/automation items from the last ${windowDays} days across available feeds.\nWatch next week: Fresh coverage from The Verge, TechCrunch, and Ars Technica.`
+  : sanitizeLinks(takeaways);
 
-const sourceList = articles
-  .slice(0, 10)
-  .map((a) => `• ${a.title} (${a.source})\n  ${a.link}`)
-  .join('\n');
+const sourceList =
+  articles.length === 0
+    ? '• (none in window)'
+    : articles
+        .slice(0, 12)
+        .map((a) => `• ${a.title} (${a.source})\n  ${a.link}`)
+        .join('\n');
+
+const healthLines = [
+  `Sources OK: ${sourcesOk.length ? sourcesOk.join(', ') : 'none'}`,
+  sourcesFailed.length
+    ? `Sources failed: ${sourcesFailed.map((s) => s.source).join(', ')}`
+    : 'Sources failed: none',
+  `Deduped overlaps removed: ${duplicatesRemoved}`,
+  `Window: last ${windowDays} days`,
+].join('\n');
 
 const digestMarkdown = [
   `# AI / Automation Weekly Digest`,
@@ -49,7 +63,10 @@ const digestMarkdown = [
   `## Sources scanned`,
   sourceList,
   ``,
-  `_Automated via n8n · The Verge AI + TechCrunch AI_`,
+  `## Pipeline health`,
+  healthLines,
+  ``,
+  `_Automated via n8n · The Verge + TechCrunch + Ars Technica_`,
 ].join('\n');
 
 const digestPlain = digestMarkdown
@@ -57,11 +74,18 @@ const digestPlain = digestMarkdown
   .replace(/^##\s+/gm, '')
   .replace(/\*\*/g, '');
 
-return [{
-  json: {
-    subject: `AI Weekly Digest — week of ${weekOf}`,
-    digestMarkdown,
-    digestPlain,
-    weekOf,
+return [
+  {
+    json: {
+      subject: `AI Weekly Digest — week of ${weekOf}`,
+      digestMarkdown,
+      digestPlain,
+      weekOf,
+      articleCount: articles.length,
+      emptyWeek,
+      sourcesOk: sourcesOk.join(', '),
+      sourcesFailed: sourcesFailed.map((s) => s.source).join(', ') || 'none',
+      duplicatesRemoved,
+    },
   },
-}];
+];
