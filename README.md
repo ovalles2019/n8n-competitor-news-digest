@@ -61,7 +61,9 @@ Schedule Trigger (Mon 9:00 AM CT)
 |------|---------|
 | `workflow.json` | Importable n8n workflow (no secrets) |
 | `code/` | Code-node scripts |
-| `prompts/` | OpenAI system + user prompts |
+| `prompts/system.txt` | OpenAI system prompt |
+| `prompts/user.txt` | OpenAI user message template |
+| `prompts/prompt-design.txt` | Why the summarization prompt is designed this way |
 | `docs/` | Screenshots of a successful run |
 
 ## AI tools used

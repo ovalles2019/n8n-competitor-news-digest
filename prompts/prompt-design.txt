@@ -1,0 +1,16 @@
+PROMPT DESIGN
+
+I treated the summarization node as the highest-risk part of the
+pipeline, since a summarizer that invents facts is worse than none.
+The system prompt pins the model to the supplied text only — no
+company names, numbers, or claims that aren't in the source — and
+tells it to flag when sources overlap or conflict rather than merging
+them silently. I gave it explicit selection criteria (competitive
+moves, regulation, tooling, then research) so the four takeaways
+prioritize what a product team would act on, not whatever headline is
+loudest. Two smaller guards handle common LLM failure modes: it must
+say so if there aren't four substantive stories rather than padding to
+hit the count, and a short banned-words list keeps the tone analytical
+instead of hype-driven. The "Watch next week" line is required to be
+concrete and falsifiable, which turns a throwaway closer into
+something with a bit of analytical weight.
