@@ -1,0 +1,14 @@
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Secrets / local env (never commit)
+.env
+.env.*
+*.pem
+credentials*.json
+
+# Editor
+.idea/
+.vscode/
+*.swp

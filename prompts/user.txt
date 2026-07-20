@@ -1,0 +1,5 @@
+Week of {{ $json.weekOf }}
+Article count: {{ $json.articleCount }}
+
+HEADLINES:
+{{ $json.headlinesText }}

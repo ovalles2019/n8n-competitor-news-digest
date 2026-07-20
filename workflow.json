@@ -1,0 +1,174 @@
+{
+  "name": "AI Competitor News Weekly Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+        "options": {}
+      },
+      "id": "http-verge",
+      "name": "HTTP - The Verge AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 180]
+    },
+    {
+      "parameters": {
+        "url": "https://techcrunch.com/category/artificial-intelligence/feed/",
+        "options": {}
+      },
+      "id": "http-techcrunch",
+      "name": "HTTP - TechCrunch AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 420]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "merge-feeds",
+      "name": "Merge Feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull raw RSS XML from both HTTP Request nodes\nconst vergeXml = String($('HTTP - The Verge AI').first().json.data\n  ?? $('HTTP - The Verge AI').first().json.body\n  ?? Object.values($('HTTP - The Verge AI').first().json)[0]\n  ?? '');\n\nconst tcXml = String($('HTTP - TechCrunch AI').first().json.data\n  ?? $('HTTP - TechCrunch AI').first().json.body\n  ?? Object.values($('HTTP - TechCrunch AI').first().json)[0]\n  ?? '');\n\nfunction extractItems(xml, source, limit = 8) {\n  const items = [];\n  const itemRegex = /<item[\\s\\S]*?<\\/item>/gi;\n  const blocks = xml.match(itemRegex) || [];\n\n  for (const block of blocks) {\n    if (items.length >= limit) break;\n\n    const titleMatch = block.match(/<title><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/title>|<title>([\\s\\S]*?)<\\/title>/i);\n    const linkMatch = block.match(/<link><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/link>|<link>([\\s\\S]*?)<\\/link>/i);\n    const descMatch = block.match(/<description><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/description>|<description>([\\s\\S]*?)<\\/description>/i);\n\n    const title = (titleMatch?.[1] || titleMatch?.[2] || '').replace(/<[^>]+>/g, '').trim();\n    const link = (linkMatch?.[1] || linkMatch?.[2] || '').trim();\n    let summary = (descMatch?.[1] || descMatch?.[2] || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n    if (summary.length > 220) summary = summary.slice(0, 217) + '...';\n\n    if (title && link) {\n      items.push({ source, title, link, summary });\n    }\n  }\n  return items;\n}\n\nconst articles = [\n  ...extractItems(vergeXml, 'The Verge'),\n  ...extractItems(tcXml, 'TechCrunch'),\n];\n\nconst headlinesText = articles\n  .map((a, i) => `${i + 1}. [${a.source}] ${a.title}\\n   ${a.summary}\\n   ${a.link}`)\n  .join('\\n\\n');\n\nreturn [{\n  json: {\n    articleCount: articles.length,\n    articles,\n    headlinesText,\n    weekOf: new Date().toISOString().slice(0, 10),\n  },\n}];"
+      },
+      "id": "code-extract",
+      "name": "Code - Extract Headlines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an analyst writing a weekly AI/automation industry digest for a product team.\n\nGiven the headlines and short summaries below, produce EXACTLY 4 key takeaways.\n\nRules:\n- Each takeaway: 1–2 sentences, concrete, non-hype\n- Prefer product launches, funding, regulation, competitive moves, and tooling shifts\n- Do NOT invent facts not present in the input\n- If sources disagree or overlap, say so briefly\n- End with one line: \"Watch next week: ...\" (one concrete theme to monitor)\n\nOutput format (plain text, no markdown fences):\n1. ...\n2. ...\n3. ...\n4. ...\nWatch next week: ..."
+            },
+            {
+              "content": "=Week of {{ $json.weekOf }}\nArticle count: {{ $json.articleCount }}\n\nHEADLINES:\n{{ $json.headlinesText }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "openai-summarize",
+      "name": "OpenAI - Summarize Takeaways",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [1000, 300],
+      "notes": "Attach your OpenAI credential after import"
+    },
+    {
+      "parameters": {
+        "jsCode": "const weekOf = $('Code - Extract Headlines').first().json.weekOf;\nconst articles = $('Code - Extract Headlines').first().json.articles || [];\nconst takeaways = $input.first().json.text\n  || $input.first().json.message?.content\n  || $input.first().json.output\n  || $input.first().json.content\n  || JSON.stringify($input.first().json);\n\nconst sourceList = articles\n  .slice(0, 10)\n  .map((a) => `• ${a.title} (${a.source})\\n  ${a.link}`)\n  .join('\\n');\n\nconst digestMarkdown = [\n  `# AI / Automation Weekly Digest`,\n  `**Week of ${weekOf}**`,\n  ``,\n  `## Key takeaways`,\n  takeaways.trim(),\n  ``,\n  `## Sources scanned`,\n  sourceList,\n  ``,\n  `_Automated via n8n · The Verge AI + TechCrunch AI_`,\n].join('\\n');\n\nconst digestPlain = digestMarkdown\n  .replace(/^#\\s+/gm, '')\n  .replace(/^##\\s+/gm, '')\n  .replace(/\\*\\*/g, '');\n\nreturn [{\n  json: {\n    subject: `AI Weekly Digest — week of ${weekOf}`,\n    digestMarkdown,\n    digestPlain,\n    weekOf,\n  },\n}];"
+      },
+      "id": "code-format",
+      "name": "Code - Format Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "YOUR_SLACK_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": {{ JSON.stringify($json.digestPlain) }}\n}",
+        "options": {}
+      },
+      "id": "slack-webhook",
+      "name": "HTTP - Slack Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1500, 180],
+      "notes": "Replace YOUR_SLACK_WEBHOOK_URL with your Incoming Webhook URL"
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.digestPlain }}",
+        "options": {}
+      },
+      "id": "gmail-send",
+      "name": "Gmail - Send Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1500, 420],
+      "notes": "Attach Gmail credential and set sendTo address"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          { "node": "HTTP - The Verge AI", "type": "main", "index": 0 },
+          { "node": "HTTP - TechCrunch AI", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "HTTP - The Verge AI": {
+      "main": [[{ "node": "Merge Feeds", "type": "main", "index": 0 }]]
+    },
+    "HTTP - TechCrunch AI": {
+      "main": [[{ "node": "Merge Feeds", "type": "main", "index": 1 }]]
+    },
+    "Merge Feeds": {
+      "main": [[{ "node": "Code - Extract Headlines", "type": "main", "index": 0 }]]
+    },
+    "Code - Extract Headlines": {
+      "main": [[{ "node": "OpenAI - Summarize Takeaways", "type": "main", "index": 0 }]]
+    },
+    "OpenAI - Summarize Takeaways": {
+      "main": [[{ "node": "Code - Format Digest", "type": "main", "index": 0 }]]
+    },
+    "Code - Format Digest": {
+      "main": [
+        [
+          { "node": "HTTP - Slack Webhook", "type": "main", "index": 0 },
+          { "node": "Gmail - Send Digest", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {}
+}
