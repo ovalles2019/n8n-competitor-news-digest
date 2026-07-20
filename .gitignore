@@ -12,3 +12,8 @@ credentials*.json
 .idea/
 .vscode/
 *.swp
+
+# Private local notes (not for public repo)
+STEP3_BUILD.md
+STEP5_SUBMIT.md
+SUBMISSION.md
