@@ -38,6 +38,22 @@ Schedule Trigger (Mon 9:00 AM CT)
 - **Prompt:** Analyst voice, exactly 4 takeaways, no invented facts, plus a “Watch next week” line.
 - **Dual delivery:** Same digest to Slack (fast scan) and Gmail (searchable archive).
 
+## Security notes
+
+Feed content is untrusted, so the pipeline treats it defensively:
+
+- **Prompt-injection containment.** Titles/summaries are tag-stripped and
+  fenced inside `<article>` / `<feed_data>` blocks, and the system prompt
+  instructs the model to treat that block as data, never instructions.
+- **No untrusted links reach the model.** URLs inside a `<description>` are
+  removed before summarization; only `http(s)` links parsed from `<link>`
+  are kept, and they're re-attached from a trusted list afterward.
+- **Output link allowlist.** Any URL the model emits that isn't a link we
+  actually fetched is replaced with `[link removed]`, so a manipulated model
+  can't slip a phishing link into the delivered digest.
+- **Fail closed.** If the summarizer returns an unrecognized/empty response,
+  the workflow errors instead of shipping the raw model object to Slack/email.
+
 ## Sample digest
 
 ![Sample Slack digest](docs/sample-digest-slack.png)
