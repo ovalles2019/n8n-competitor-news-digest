@@ -1,5 +1,5 @@
-// Robust extract: safe multi-feed read, last-7-days filter, title dedupe.
-// Feed HTTP nodes should use continueOnFail so one dead source doesn't kill the run.
+// Robust extract: safe multi-feed read, date window, title dedupe.
+// Works with 2 or 3 HTTP feed nodes (Ars is optional).
 
 const FEEDS = [
   { node: 'HTTP - The Verge AI', source: 'The Verge' },
@@ -7,9 +7,31 @@ const FEEDS = [
   { node: 'HTTP - Ars Technica AI', source: 'Ars Technica' },
 ];
 
-const DAYS = 7;
-const PER_FEED_LIMIT = 10;
+const DAYS = 14; // slightly wider than 7 so quiet weeks still have content
+const PER_FEED_LIMIT = 12;
 const MAX_ARTICLES = 20;
+
+function findXmlString(value, depth = 0) {
+  if (value == null || depth > 4) return '';
+  if (typeof value === 'string') {
+    if (value.includes('<item') || value.includes('<rss') || value.includes('<entry')) {
+      return value;
+    }
+    return '';
+  }
+  if (typeof value !== 'object') return '';
+  // Prefer known keys first
+  for (const key of ['data', 'body', 'xml', 'content']) {
+    if (typeof value[key] === 'string' && findXmlString(value[key], depth + 1)) {
+      return value[key];
+    }
+  }
+  for (const v of Object.values(value)) {
+    const found = findXmlString(v, depth + 1);
+    if (found) return found;
+  }
+  return '';
+}
 
 function safeXml(nodeName) {
   try {
@@ -18,18 +40,20 @@ function safeXml(nodeName) {
       return { ok: false, xml: '', error: 'no output' };
     }
     const j = item.json;
-    // n8n continueOnFail often surfaces { error: "..." }
-    if (j.error && !j.data && !j.body) {
+    if (j.error && !j.data && !j.body && !findXmlString(j)) {
       return { ok: false, xml: '', error: String(j.error) };
     }
-    const xml = String(
-      j.data ?? j.body ?? (typeof j === 'string' ? j : Object.values(j)[0]) ?? ''
-    );
+    const xml = findXmlString(j);
     if (!xml || xml.length < 40) {
-      return { ok: false, xml: '', error: 'empty or non-RSS body' };
+      return {
+        ok: false,
+        xml: '',
+        error: 'empty or non-RSS body; keys=' + Object.keys(j).join(','),
+      };
     }
     return { ok: true, xml, error: null };
   } catch (e) {
+    // Node missing (e.g. no Ars node yet) — skip quietly
     return { ok: false, xml: '', error: e.message || String(e) };
   }
 }
@@ -51,38 +75,57 @@ function parsePubDate(block) {
   const m =
     block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i) ||
     block.match(/<dc:date>([\s\S]*?)<\/dc:date>/i) ||
-    block.match(/<updated>([\s\S]*?)<\/updated>/i);
+    block.match(/<updated>([\s\S]*?)<\/updated>/i) ||
+    block.match(/<published>([\s\S]*?)<\/published>/i);
   if (!m) return null;
   const d = new Date(sanitizeText(m[1]));
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function extractItems(xml, source, limit = PER_FEED_LIMIT) {
+function extractLink(block) {
+  const cdata = block.match(/<link><!\[CDATA\[([\s\S]*?)\]\]><\/link>/i);
+  if (cdata?.[1]) return cdata[1].trim();
+  const plain = block.match(/<link>([\s\S]*?)<\/link>/i);
+  if (plain?.[1]) {
+    const t = plain[1].trim();
+    if (/^https?:\/\//i.test(t)) return t;
+  }
+  const href = block.match(/<link[^>]+href=["']([^"']+)["']/i);
+  if (href?.[1] && /^https?:\/\//i.test(href[1])) return href[1].trim();
+  const guid = block.match(/<guid[^>]*>([\s\S]*?)<\/guid>/i);
+  if (guid?.[1]) {
+    const t = sanitizeText(guid[1]);
+    if (/^https?:\/\//i.test(t)) return t;
+  }
+  return '';
+}
+
+function extractItems(xml, source, { applyDateFilter = true, limit = PER_FEED_LIMIT } = {}) {
   const items = [];
   const cutoff = Date.now() - DAYS * 24 * 60 * 60 * 1000;
-  const blocks = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
+  const blocks =
+    xml.match(/<item[\s\S]*?<\/item>/gi) ||
+    xml.match(/<entry[\s\S]*?<\/entry>/gi) ||
+    [];
 
   for (const block of blocks) {
     if (items.length >= limit) break;
 
     const pubDate = parsePubDate(block);
-    // Strict window when a date exists; keep undated items (some feeds omit pubDate)
-    if (pubDate && pubDate.getTime() < cutoff) continue;
+    if (applyDateFilter && pubDate && pubDate.getTime() < cutoff) continue;
 
     const titleMatch = block.match(
-      /<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>|<title>([\s\S]*?)<\/title>/i
-    );
-    const linkMatch = block.match(
-      /<link><!\[CDATA\[([\s\S]*?)\]\]><\/link>|<link>([\s\S]*?)<\/link>/i
+      /<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>|<title[^>]*>([\s\S]*?)<\/title>/i
     );
     const descMatch = block.match(
-      /<description><!\[CDATA\[([\s\S]*?)\]\]><\/description>|<description>([\s\S]*?)<\/description>/i
+      /<description><!\[CDATA\[([\s\S]*?)\]\]><\/description>|<description>([\s\S]*?)<\/description>|<summary[^>]*>([\s\S]*?)<\/summary>/i
     );
 
     const title = sanitizeText(titleMatch?.[1] || titleMatch?.[2] || '');
-    const rawLink = (linkMatch?.[1] || linkMatch?.[2] || '').trim();
-    const link = /^https?:\/\/\S+$/i.test(rawLink) ? rawLink : '';
-    let summary = stripUrls(sanitizeText(descMatch?.[1] || descMatch?.[2] || ''));
+    const link = extractLink(block);
+    let summary = stripUrls(
+      sanitizeText(descMatch?.[1] || descMatch?.[2] || descMatch?.[3] || '')
+    );
     if (summary.length > 220) summary = summary.slice(0, 217) + '...';
 
     if (title && link) {
@@ -143,24 +186,42 @@ function dedupeArticles(list) {
 
 const sourcesOk = [];
 const sourcesFailed = [];
-let rawArticles = [];
+let rawFiltered = [];
+let rawUnfiltered = [];
 
 for (const feed of FEEDS) {
   const result = safeXml(feed.node);
   if (!result.ok) {
+    // Don't treat "hasn't been executed" / missing optional Ars as fatal
+    if (/Ars Technica/i.test(feed.source) && /hasn't been executed|not found|no output/i.test(result.error || '')) {
+      continue;
+    }
     sourcesFailed.push({ source: feed.source, error: result.error });
     continue;
   }
   sourcesOk.push(feed.source);
-  rawArticles = rawArticles.concat(extractItems(result.xml, feed.source));
+  rawFiltered = rawFiltered.concat(
+    extractItems(result.xml, feed.source, { applyDateFilter: true })
+  );
+  rawUnfiltered = rawUnfiltered.concat(
+    extractItems(result.xml, feed.source, { applyDateFilter: false })
+  );
 }
 
-const { kept, dropped } = dedupeArticles(rawArticles);
+// If the date window wiped everything, fall back to newest headlines
+let usedDateFallback = false;
+let pool = rawFiltered;
+if (pool.length === 0 && rawUnfiltered.length > 0) {
+  pool = rawUnfiltered;
+  usedDateFallback = true;
+}
+
+const { kept, dropped } = dedupeArticles(pool);
 const articles = kept.slice(0, MAX_ARTICLES);
 const emptyWeek = articles.length === 0;
 
 const headlinesText = emptyWeek
-  ? '<article index="0" source="system">\ntitle: No recent articles\nsummary: No items from the last 7 days across available feeds.\n</article>'
+  ? '<article index="0" source="system">\ntitle: No recent articles\nsummary: Feeds returned no parseable items. Check HTTP nodes / RSS URLs.\n</article>'
   : articles
       .map(
         (a, i) =>
@@ -183,6 +244,9 @@ return [
       sourcesFailed,
       duplicatesRemoved: dropped.length,
       windowDays: DAYS,
+      usedDateFallback,
+      rawFilteredCount: rawFiltered.length,
+      rawUnfilteredCount: rawUnfiltered.length,
     },
   },
 ];

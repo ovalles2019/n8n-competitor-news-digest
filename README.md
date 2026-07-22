@@ -84,7 +84,8 @@ Feed content is untrusted, so the pipeline treats it defensively:
 | `prompts/system.txt` | OpenAI system prompt |
 | `prompts/user.txt` | OpenAI user message template |
 | `prompts/prompt-design.txt` | Why the summarization prompt is designed this way |
-| `docs/` | Screenshots of a successful run |
+| `digest-latest.json` | Structured digest for the portfolio homepage |
+| `PORTFOLIO.md` | How display + subscribe connect to motion-site |
 
 ## AI tools used
 
