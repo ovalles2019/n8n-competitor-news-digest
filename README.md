@@ -1,6 +1,6 @@
 # AI-Powered Competitor News Monitor & Weekly Digest
 
-n8n Cloud workflow that monitors AI/automation industry news every Monday at 9 AM (America/Chicago), summarizes it with GPT-4o-mini, and delivers a digest to **Slack** and **Gmail**.
+n8n Cloud workflow that monitors AI/automation industry news every Monday at 9 AM (America/Chicago), summarizes it with GPT-4o-mini, and delivers a digest to **Slack**, **Gmail**, and a **Google Sheets** archive.
 
 ![Successful end-to-end run](docs/workflow-success.png)
 
@@ -9,34 +9,37 @@ n8n Cloud workflow that monitors AI/automation industry news every Monday at 9 A
 ```
 Schedule Trigger (Mon 9:00 AM CT)
         │
-        ├─► HTTP Request: The Verge AI RSS
-        │
-        └─► HTTP Request: TechCrunch AI RSS
+        ├─► HTTP: The Verge AI RSS      (continue on fail)
+        ├─► HTTP: TechCrunch AI RSS     (continue on fail)
+        └─► HTTP: Ars Technica AI RSS   (continue on fail)
                 │
                 ▼
-        Merge Feeds
+        Merge → Code: 7-day filter + dedupe + feed health
                 │
-                ▼
-        Code: extract titles + links + summaries
-                │
-                ▼
-        OpenAI (gpt-4o-mini): 4 key takeaways
-                │
-                ▼
-        Code: format plain-text digest
-                │
-        ┌───────┴───────┐
-        ▼               ▼
-   Slack webhook     Gmail send
+         IF has articles?
+           │ yes              │ no
+           ▼                  ▼
+        OpenAI summarize   empty-week message
+                │                  │
+                └────────┬─────────┘
+                         ▼
+                Code: format digest
+                         │
+                ┌────────┼──────────┐
+                ▼        ▼          ▼
+             Slack    Gmail   Google Sheets
 ```
+
+See [ROBUSTNESS.md](ROBUSTNESS.md) for the v2 upgrades and Sheets setup.
 
 ## Why these design choices
 
-- **Sources:** The Verge (product/industry) + TechCrunch (startup/funding) so the digest isn’t biased to one publication.
-- **HTTP Request nodes:** Public RSS — no API keys for fetching.
-- **Code before AI:** Cap and clean headlines so the model only sees recent, structured input.
-- **Prompt:** Analyst voice, exactly 4 takeaways, no invented facts, plus a “Watch next week” line.
-- **Dual delivery:** Same digest to Slack (fast scan) and Gmail (searchable archive).
+- **Sources:** The Verge + TechCrunch + Ars Technica — product, startup, and deeper tech angles.
+- **7-day window + dedupe:** Only recent stories; one takeaway per overlapping story.
+- **Continue on fail:** One dead RSS feed still yields a digest from the others.
+- **Empty-week path:** Skip OpenAI and send a clear “quiet week” note instead of padding.
+- **Sheets archive:** Keep a weekly log for history and debugging.
+- **Dual delivery:** Slack for scan speed, Gmail for searchability.
 
 ## Security notes
 
@@ -49,10 +52,9 @@ Feed content is untrusted, so the pipeline treats it defensively:
   removed before summarization; only `http(s)` links parsed from `<link>`
   are kept, and they're re-attached from a trusted list afterward.
 - **Output link allowlist.** Any URL the model emits that isn't a link we
-  actually fetched is replaced with `[link removed]`, so a manipulated model
-  can't slip a phishing link into the delivered digest.
-- **Fail closed.** If the summarizer returns an unrecognized/empty response,
-  the workflow errors instead of shipping the raw model object to Slack/email.
+  actually fetched is replaced with `[link removed]`.
+- **Fail closed.** If the summarizer returns an unrecognized/empty response
+  on a non-empty week, the workflow errors instead of shipping raw model output.
 
 ## Sample digest
 
@@ -68,6 +70,7 @@ Feed content is untrusted, so the pipeline treats it defensively:
    - OpenAI API key
    - Slack Incoming Webhook URL (replace `YOUR_SLACK_WEBHOOK_URL`)
    - Gmail OAuth + your recipient address
+   - Google Sheets OAuth + Sheet ID (see [ROBUSTNESS.md](ROBUSTNESS.md))
 4. Confirm Schedule cron: `0 0 9 * * 1` (Mon 9:00 AM, 6-field n8n format)
 5. Test end-to-end, then toggle **Active**
 
@@ -76,11 +79,13 @@ Feed content is untrusted, so the pipeline treats it defensively:
 | Path | Purpose |
 |------|---------|
 | `workflow.json` | Importable n8n workflow (no secrets) |
-| `code/` | Code-node scripts |
+| `code/` | Code-node scripts (extract + format) |
+| `ROBUSTNESS.md` | v2 upgrades + Sheets setup |
 | `prompts/system.txt` | OpenAI system prompt |
 | `prompts/user.txt` | OpenAI user message template |
 | `prompts/prompt-design.txt` | Why the summarization prompt is designed this way |
-| `docs/` | Screenshots of a successful run |
+| `digest-latest.json` | Structured digest for the portfolio homepage |
+| `PORTFOLIO.md` | How display + subscribe connect to motion-site |
 
 ## AI tools used
 
