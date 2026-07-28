@@ -1,0 +1,5 @@
+app/dist/
+infra/.build/
+infra/.terraform/
+infra/.terraform.lock.hcl
+infra/*.tfstate*

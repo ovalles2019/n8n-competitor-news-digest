@@ -1,0 +1,10 @@
+{
+  "name": "competitor-news-digest-service",
+  "version": "2.0.0",
+  "description": "AWS-native re-architecture of the n8n competitor news digest with warm-standby DR (us-east-1 -> us-west-2)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

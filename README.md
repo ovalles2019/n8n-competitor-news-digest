@@ -60,6 +60,14 @@ Feed content is untrusted, so the pipeline treats it defensively:
 
 ![Sample Gmail digest](docs/sample-digest-email.png)
 
+## Disaster recovery re-architecture (AWS warm standby)
+
+The workflow has also been re-architected as a two-region AWS deployment
+with a stated recovery target — **us-east-1 down, RTO ≤ 15 min, RPO ≤ 5 min**
+— using warm standby in us-west-2: DynamoDB Global Tables, S3 CRR,
+Route 53 health-check failover, and a failover test harness with **measured**
+RTO/RPO numbers. See [`dr/`](dr/README.md).
+
 ## Import into n8n
 
 1. Create a workflow in [n8n Cloud](https://app.n8n.cloud)
